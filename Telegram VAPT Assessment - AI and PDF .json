@@ -1,0 +1,689 @@
+{
+  "name": "Telegram VAPT Assessment - AI and PDF",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        112
+      ],
+      "id": "1de298b2-b013-4f9c-95b2-cb9bba608c85",
+      "name": "Telegram Trigger",
+      "webhookId": "b78eb5ca-bf89-4f96-865c-96f4b912c434",
+      "credentials": {
+        "telegramApi": {
+          "id": "bl0upuQPWyoyHYit",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const message = $json.message || {};\nconst rawText = String(message.text || '').trim();\nconst chatId = message.chat?.id;\n\n// Restrict use of this assessment bot to the configured Telegram chat.\nconst allowedChatIds = [6583088384];\nif (chatId == null || !allowedChatIds.includes(Number(chatId))) {\n  return { json: { isValid: false, chatId: chatId ?? null, errorMsg: 'Access denied: this chat is not authorized to run assessments.' } };\n}\n\nconst text = rawText.replace(/[\\u200B-\\u200D\\uFEFF]/g, '').replace(/\\u00A0/g, ' ').trim();\nlet inputUrl = '';\nconst command = text.match(/^\\/scan(?:@\\w+)?\\s+(.+)$/i);\nif (command) inputUrl = command[1].trim();\nelse if (/^https?:\\/\\//i.test(text)) inputUrl = text;\n\n// Accept a pasted Markdown link by extracting its actual URL.\nconst extracted = inputUrl.match(/https?:\\/\\/[^\\s)\\]>]+/i);\nif (extracted) inputUrl = extracted[0];\ninputUrl = inputUrl.replace(/^['\"<]+|['\">]+$/g, '').replace(/[.,;]+$/, '').trim();\nif (!inputUrl) {\n  return { json: { isValid: false, chatId, errorMsg: 'Usage: /scan http://scanme.nmap.org/ or /scan https://testphp.vulnweb.com/' } };\n}\n\nconst match = inputUrl.match(/^(https?):\\/\\/([^\\/?#]+)([^#]*)?(?:#.*)?$/i);\nif (!match) {\n  return { json: { isValid: false, chatId, errorMsg: 'Invalid URL. Use a complete HTTP or HTTPS URL.' } };\n}\nconst protocol = match[1].toLowerCase();\nconst authority = match[2];\nconst suffix = match[3] || '/';\nif (authority.includes('@')) {\n  return { json: { isValid: false, chatId, errorMsg: 'URLs containing credentials are not allowed.' } };\n}\nconst hostPort = authority.match(/^([a-zA-Z0-9.-]+)(?::(\\d+))?$/);\nif (!hostPort) {\n  return { json: { isValid: false, chatId, errorMsg: 'Invalid hostname or port.' } };\n}\nconst hostname = hostPort[1].toLowerCase().replace(/\\.$/, '');\nconst explicitPort = hostPort[2] ? Number(hostPort[2]) : null;\nconst defaultPort = protocol === 'https' ? 443 : 80;\nif (explicitPort !== null && explicitPort !== defaultPort) {\n  return { json: { isValid: false, chatId, errorMsg: 'Only default HTTP (80) and HTTPS (443) ports are allowed.' } };\n}\nconst allowedHosts = ['scanme.nmap.org', 'testphp.vulnweb.com'];\nif (!allowedHosts.includes(hostname)) {\n  return { json: { isValid: false, chatId, errorMsg: `Target not approved: ${hostname}. Use an allowlisted lab target.` } };\n}\nconst path = suffix.startsWith('/') || suffix.startsWith('?') ? suffix : '/' + suffix;\nconst rawUrl = `${protocol}://${hostname}${path}`;\nconst origin = `${protocol}://${hostname}`;\nreturn { json: { isValid: true, chatId: Number(chatId), rawUrl, protocol, hostname, port: String(defaultPort), origin, scanDate: new Date().toISOString(), authorization: 'allowlisted-target' } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        112
+      ],
+      "id": "f4ce86eb-fc8f-4ca2-8fc4-6a506bedce61",
+      "name": "URL Validation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9d116078-7d3d-44a1-94c9-92ea337bbefc",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        112
+      ],
+      "id": "f2e84a99-d7c6-41e8-a571-ec610ca3b7f2",
+      "name": "Valid Target?"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('URL Validation').item.json.rawUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "SafeLink-VAPT-Assessment/1.0"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 0
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        656,
+        0
+      ],
+      "id": "63e83c29-58b4-44af-9469-d9615df37a34",
+      "name": "HTTP - Homepage",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('URL Validation').item.json.origin.replace(/\\/+$/, '') + '/robots.txt' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "SafeLink-VAPT-Assessment/1.0"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 0
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        0
+      ],
+      "id": "8e5a56f6-986f-46d0-b97f-d493b7e03356",
+      "name": "HTTP - robots.txt",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('URL Validation').item.json.origin.replace(/\\/+$/, '') + '/sitemap.xml' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "SafeLink-VAPT-Assessment/1.0"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 0
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1104,
+        0
+      ],
+      "id": "1bd97d73-6e8b-40fe-97e7-d35ad769d9e5",
+      "name": "HTTP - sitemap.xml",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const validated = $('URL Validation').first().json;\nconst home = $('HTTP - Homepage').first().json || {};\nconst robots = $('HTTP - robots.txt').first().json || {};\nconst sitemap = $('HTTP - sitemap.xml').first().json || {};\nconst tls = $('HTTP - HTTPS TLS Probe').first().json || {};\nconst dns = $('DNS - Google DoH A Record').first().json || {};\n\nfunction headersOf(r) {\n  const h = r?.headers || r?.response?.headers || {};\n  const out = {};\n  for (const [k, v] of Object.entries(h)) out[String(k).toLowerCase()] = v;\n  return out;\n}\nfunction statusOf(r) { return r?.statusCode ?? r?.status ?? r?.response?.statusCode ?? null; }\nfunction bodyOf(r) {\n  const d = r?.data ?? r?.body ?? r?.response?.body ?? '';\n  return typeof d === 'string' ? d : (d == null ? '' : JSON.stringify(d));\n}\nfunction resourceOf(r) {\n  const status = statusOf(r);\n  const body = bodyOf(r);\n  return { status, found: status !== null ? status >= 200 && status < 300 : body.length > 0, preview: body.slice(0, 350) };\n}\nconst headers = headersOf(home);\nconst status = statusOf(home);\nconst labels = [\n  ['strict-transport-security','Strict-Transport-Security'],\n  ['content-security-policy','Content-Security-Policy'],\n  ['x-frame-options','X-Frame-Options'],\n  ['x-content-type-options','X-Content-Type-Options'],\n  ['referrer-policy','Referrer-Policy']\n];\nconst securityHeaders = labels.map(([key,label]) => ({header:label,present:headers[key] !== undefined,value:headers[key] ?? null}));\nlet setCookie = headers['set-cookie'] ?? [];\nif (!Array.isArray(setCookie)) setCookie = [setCookie];\nconst cookies = setCookie.map(raw => {\n  const value = String(raw);\n  return {\n    cookieName: value.split('=')[0].trim(),\n    secure: /;\\s*secure(?:;|$)/i.test(value),\n    httpOnly: /;\\s*httponly(?:;|$)/i.test(value),\n    sameSite: (value.match(/;\\s*samesite\\s*=\\s*([^;]+)/i) || [])[1] || null\n  };\n});\nconst robotsResult = resourceOf(robots);\nconst sitemapResult = resourceOf(sitemap);\nconst tlsStatus = statusOf(tls);\nconst tlsProbe = { httpsResponded: tlsStatus !== null && tlsStatus >= 200 && tlsStatus < 500, status: tlsStatus, note: tlsStatus === null ? 'HTTPS probe failed or returned no HTTP status; this is not a certificate validation result.' : 'HTTP response received over HTTPS; certificate details are not inspected by this probe.' };\nconst dnsPayload = dns.body ?? dns.data ?? dns;\nconst dnsAnswers = Array.isArray(dnsPayload?.Answer) ? dnsPayload.Answer.map(a => ({name:a.name, type:a.type, data:a.data, ttl:a.TTL})) : [];\nconst dnsResult = { status: dnsPayload?.Status ?? null, answers: dnsAnswers, resolved: dnsAnswers.length > 0 };\n\nconst findings = [];\nfunction addFinding(title,severity,evidence,remediation) { findings.push({id:`F-${String(findings.length+1).padStart(2,'0')}`,title,severity,evidence,impact:'Potential configuration exposure; confirm applicability and exploitability in context.',remediation}); }\nif (status === null) addFinding('Homepage request did not return a readable HTTP status','Low','No HTTP status code was available from the homepage request.','Check network access, DNS resolution, TLS settings, and HTTP Request node error output.');\nfor (const h of securityHeaders) {\n  if (!h.present) addFinding(`Review missing ${h.header}`,'Low',`The homepage response did not include ${h.header}. This is a review item, not a confirmed vulnerability.`,`Assess whether ${h.header} is appropriate for this application and configure a suitable value where needed.`);\n}\nfor (const c of cookies) {\n  const missing=[];\n  if (!c.secure && validated.protocol === 'https') missing.push('Secure');\n  if (!c.httpOnly) missing.push('HttpOnly');\n  if (!c.sameSite) missing.push('SameSite');\n  if (missing.length) addFinding(`Review cookie flags: ${c.cookieName}`,'Medium',`Missing/review flags: ${missing.join(', ')}.`, 'Set Secure for HTTPS cookies, HttpOnly where client-side access is unnecessary, and an appropriate SameSite policy. Verify cookie purpose before assigning final severity.');\n}\nif (robotsResult.status === 404) addFinding('robots.txt not found','Info','GET /robots.txt returned HTTP 404. This is not inherently a vulnerability.','No action required unless the site intends to publish crawl directives.');\nif (sitemapResult.status === 404) addFinding('sitemap.xml not found at standard path','Info','GET /sitemap.xml returned HTTP 404. This is not inherently a vulnerability.','No action required unless the site intends to publish a sitemap.');\nif (!dnsResult.resolved) addFinding('DNS A-record lookup returned no answers','Low',`DNS-over-HTTPS response status: ${dnsResult.status ?? 'unavailable'}.`,'Verify DNS resolution from the deployment environment; distinguish an actual DNS failure from a DNS-over-HTTPS service/network failure.');\nif (validated.protocol === 'https' && tlsStatus === null) addFinding('HTTPS probe returned no HTTP status','Low','The additional HTTPS probe did not return a readable status. This does not by itself prove a certificate problem.','Inspect the node error details and validate the TLS certificate using a trusted TLS inspection method.');\n\nconst report = {\n  title: `Automated Web Configuration Review — ${validated.hostname}`,\n  targetUrl: validated.rawUrl,\n  targetHost: validated.hostname,\n  scanDate: validated.scanDate,\n  scope: 'Allowlisted target only; non-invasive HTTP/DNS configuration checks.',\n  methodology: 'Homepage HTTP response, redirect-safe request behavior, five security headers, Set-Cookie flags, robots.txt, sitemap.xml, HTTPS endpoint probe, and DNS A-record lookup. No exploitation was performed.',\n  httpStatus: status,\n  serverHeader: headers.server ?? null,\n  securityHeaders,\n  cookies,\n  robotsTxt: robotsResult,\n  sitemapXml: sitemapResult,\n  httpsProbe: tlsProbe,\n  dns: dnsResult,\n  findings,\n  severityCounts: {\n    Critical: findings.filter(f=>f.severity==='Critical').length,\n    High: findings.filter(f=>f.severity==='High').length,\n    Medium: findings.filter(f=>f.severity==='Medium').length,\n    Low: findings.filter(f=>f.severity==='Low').length,\n    Info: findings.filter(f=>f.severity==='Info').length\n  },\n  conclusion: 'This is an automated preliminary configuration review, not a full penetration test. Findings require manual validation and context-aware severity assessment.'\n};\nconst lines = [\n  `PRELIMINARY VAPT REPORT — ${report.targetHost}`,\n  `Target: ${report.targetUrl}`,\n  `Date: ${report.scanDate}`,\n  `HTTP status: ${report.httpStatus ?? 'unavailable'}`,\n  `Server header: ${report.serverHeader ?? 'not disclosed'}`,\n  '', 'SECURITY HEADERS:',\n  ...securityHeaders.map(h=>`- ${h.header}: ${h.present ? 'Present' : 'Missing / review'}${h.present ? ` (${String(h.value)})` : ''}`),\n  '', `Cookies observed: ${cookies.length}`,\n  ...cookies.map(c=>`- ${c.cookieName}: Secure=${c.secure}, HttpOnly=${c.httpOnly}, SameSite=${c.sameSite || 'not set'}`),\n  `robots.txt: HTTP ${robotsResult.status ?? 'unknown'}`,\n  `sitemap.xml: HTTP ${sitemapResult.status ?? 'unknown'}`,\n  `HTTPS probe: ${tlsStatus ?? 'unavailable'}`,\n  `DNS A records: ${dnsAnswers.map(a=>a.data).join(', ') || 'no answer returned'}`,\n  '', `Findings: ${findings.length}`,\n  ...findings.map(f=>`- [${f.severity}] ${f.title}: ${f.evidence}`),\n  '', report.conclusion\n];\nreturn [{json:{chatId:validated.chatId,report,telegramMessage:lines.join('\\n')}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1776,
+        0
+      ],
+      "id": "69ff6353-b779-4722-a5ec-4a7a35db2720",
+      "name": "Build Assessment JSON"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.telegramMessage }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1536,
+        0
+      ],
+      "id": "d88999ba-ca70-4ae3-81d3-a3df4195c3d6",
+      "name": "Send Assessment Summary to Telegram",
+      "webhookId": "e1f240cc-64c2-4999-a54a-e91d19e5b8f1",
+      "credentials": {
+        "telegramApi": {
+          "id": "bl0upuQPWyoyHYit",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.errorMsg || 'Invalid target. Use /scan https://scanme.nmap.org' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        656,
+        240
+      ],
+      "id": "1806263b-ebbe-44fa-b4be-acae7eb6a8fd",
+      "name": "Send Validation Error",
+      "webhookId": "98e5fe7d-a144-471f-b619-a1c176d3743a",
+      "credentials": {
+        "telegramApi": {
+          "id": "bl0upuQPWyoyHYit",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://' + $('URL Validation').item.json.hostname + '/' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "SafeLink-VAPT-Assessment/1.0"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 0
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1328,
+        0
+      ],
+      "id": "6b3a2b6d-bb23-4504-a6d1-c28430613748",
+      "name": "HTTP - HTTPS TLS Probe",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://dns.google/resolve?name=' + $('URL Validation').item.json.hostname + '&type=A' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "SafeLink-VAPT-Assessment/1.0"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 0
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1552,
+        0
+      ],
+      "id": "0dd24461-b024-4378-b05b-bd01825c1338",
+      "name": "DNS - Google DoH A Record",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a careful web security assessment report writer. Write a professional, evidence-based preliminary VAPT report from the JSON below. Do not invent results, vulnerabilities, exploitability, CVEs, or impact not supported by evidence. Treat missing headers and missing robots/sitemap files as review items, not confirmed vulnerabilities. Use exactly these severity labels where relevant: Critical, High, Medium, Low, Info. Include: title page text, executive summary, scope and authorization, methodology, findings table with ID/title/severity/evidence, detailed finding sections with impact and remediation, checks that passed/returned no result, limitations, and conclusion. Clearly state that no exploitation was performed. Output a well-structured Markdown report only.\n\nAssessment JSON:\n{{ JSON.stringify($json.report, null, 2) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Use only the supplied assessment data. If a field is absent, say it was not available."
+            }
+          ]
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.6,
+      "position": [
+        2000,
+        208
+      ],
+      "id": "bbfe23e9-7239-4b10-bb70-0d083c72d368",
+      "name": "AI - Write Professional VAPT Report"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $('Build Assessment JSON').first().json;\nconst item = $input.item.json;\nconst markdown = String(item.text ?? item.response ?? item.output ?? item.completion ?? JSON.stringify(item, null, 2));\nconst esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst date = String(base.report.scanDate || new Date().toISOString()).slice(0,10);\nconst host = String(base.report.targetHost || 'target').replace(/[^a-zA-Z0-9.-]/g,'_');\nconst html = `<!doctype html><html><head><meta charset=\"utf-8\"><title>VAPT Report - ${esc(host)}</title><style>body{font-family:Arial,sans-serif;color:#202124;margin:38px;line-height:1.45}h1,h2,h3{color:#17365d}h1{border-bottom:3px solid #17365d;padding-bottom:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Arial,sans-serif} .meta{color:#555;font-size:12px}.cover{padding:20px 0 28px;border-bottom:1px solid #bbb;margin-bottom:24px}.footer{margin-top:36px;padding-top:10px;border-top:1px solid #ddd;color:#666;font-size:10px}</style></head><body><div class=\"cover\"><h1>Preliminary VAPT Assessment Report</h1><p><b>Target:</b> ${esc(base.report.targetHost)}</p><p><b>Assessment date:</b> ${esc(date)}</p><p class=\"meta\">Automated non-invasive configuration review. No exploitation performed.</p></div><pre>${esc(markdown)}</pre><div class=\"footer\">Generated by the Telegram VAPT Assessment workflow. Validate findings manually before relying on them.</div></body></html>`;\nreturn {json:{chatId:base.chatId,targetHost:host,scanDate:date,fileName:`VAPT_${host}_${date}.pdf`,html,markdown}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        208
+      ],
+      "id": "cbe6aa5d-c615-47b6-8bda-230280683bdf",
+      "name": "Build HTML Report"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item;\nconst base = $('Build HTML Report').first().json;\nif (!item.binary || !item.binary.data) {\n  throw new Error('PDF conversion did not return binary data. Check that Gotenberg is reachable and accepts the HTML file.');\n}\nitem.binary.data.fileName = base.fileName;\nitem.binary.data.mimeType = 'application/pdf';\nitem.json = {chatId:base.chatId,targetHost:base.targetHost,scanDate:base.scanDate,fileName:base.fileName};\nreturn item;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        -144
+      ],
+      "id": "b749c9b0-8792-42f7-a90c-e039be78d33e",
+      "name": "Name PDF VAPT_domain_date"
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Build Assessment JSON').first().json.chatId }}",
+        "binaryData": true,
+        "additionalFields": {
+          "caption": "={{ 'Preliminary VAPT report for ' + $('Build Assessment JSON').first().json.report.targetHost }}"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3120,
+        208
+      ],
+      "id": "ab9a919c-b785-4ea1-8c72-6d1812a84cb4",
+      "name": "Send PDF Report to Telegram",
+      "webhookId": "cdb690c6-2072-4990-b433-1ede9ce87d51",
+      "credentials": {
+        "telegramApi": {
+          "id": "bl0upuQPWyoyHYit",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ '/files/' + $json.fileName }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        3120,
+        400
+      ],
+      "id": "013d1703-3d30-4637-ad83-a88b73fdc93e",
+      "name": "Save PDF to Persistent Folder",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## Setup required before live run\n\n1. OpenAI Chat Model: select your OpenAI credential.\n2. PDF conversion: ensure Gotenberg is reachable at `http://gotenberg:3000/forms/chromium/convert/html` from n8n, or replace this URL with your reachable Gotenberg endpoint.\n3. Persistent storage: mount a writable persistent directory at `/files` for n8n; the workflow writes `VAPT_<domain>_<date>.pdf` there. If using n8n Cloud, replace the disk node with your approved cloud-storage integration.\n4. The URL Validation node currently allows only `scanme.nmap.org` and `testphp.vulnweb.com` and only Telegram chat ID `6583088384`. Edit the allowlist only for targets you are authorized to assess.\n5. The HTTP checks are non-invasive. Redirects are not followed to avoid unvalidated redirect destinations. The HTTPS probe checks reachability, not certificate details.\n6. Test the workflow end-to-end and inspect each node’s output before enabling it.",
+        "height": 390,
+        "width": 420,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        512
+      ],
+      "id": "525acbc7-1d38-47ed-bee8-0e7a5807cf68",
+      "name": "Read Me - Setup and Limits"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1936,
+        416
+      ],
+      "id": "1a2a4c4a-ece1-4f4f-a89a-780ed3a946fc",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "ZJqH511cMsrRcaGB",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "pdf",
+        "pdfTemplateId": "21077b29765ff684",
+        "jsonParameters": true,
+        "propertiesJson": "={{ $json.html }}"
+      },
+      "type": "n8n-nodes-base.apiTemplateIo",
+      "typeVersion": 1,
+      "position": [
+        2752,
+        272
+      ],
+      "id": "8cd536f5-941e-4331-9ec6-261b70bab628",
+      "name": "Create a pdf",
+      "credentials": {
+        "apiTemplateIoApi": {
+          "id": "v9oH61KVRdL3ISan",
+          "name": "APITemplate.io account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "html",
+        "options": {
+          "fileName": "index.html"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2448,
+        208
+      ],
+      "id": "5ffb559b-4412-4179-a4bb-b45dfd5d5b01",
+      "name": "Convert HTML to File"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "URL Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "URL Validation": {
+      "main": [
+        [
+          {
+            "node": "Valid Target?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Target?": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Homepage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Homepage": {
+      "main": [
+        [
+          {
+            "node": "HTTP - robots.txt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - robots.txt": {
+      "main": [
+        [
+          {
+            "node": "HTTP - sitemap.xml",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - sitemap.xml": {
+      "main": [
+        [
+          {
+            "node": "HTTP - HTTPS TLS Probe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Assessment JSON": {
+      "main": [
+        [
+          {
+            "node": "Send Assessment Summary to Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AI - Write Professional VAPT Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - HTTPS TLS Probe": {
+      "main": [
+        [
+          {
+            "node": "DNS - Google DoH A Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DNS - Google DoH A Record": {
+      "main": [
+        [
+          {
+            "node": "Build Assessment JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI - Write Professional VAPT Report": {
+      "main": [
+        [
+          {
+            "node": "Build HTML Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build HTML Report": {
+      "main": [
+        [
+          {
+            "node": "Convert HTML to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Name PDF VAPT_domain_date": {
+      "main": [
+        [
+          {
+            "node": "Save PDF to Persistent Folder",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create a pdf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI - Write Professional VAPT Report",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a pdf": {
+      "main": [
+        [
+          {
+            "node": "Send PDF Report to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert HTML to File": {
+      "main": [
+        [
+          {
+            "node": "Create a pdf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b5e3a545-de72-439c-aac6-e8a04fd798e8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8bcc8515f480ea132115da214f68ed8def6e276db4db9ee6ea28ce7dd206ef06"
+  },
+  "nodeGroups": [],
+  "id": "6wUtSIHsH8vTGI15",
+  "tags": []
+}
